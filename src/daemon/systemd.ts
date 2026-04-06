@@ -348,8 +348,31 @@ function resolveSystemctlMachineUserScopeArgs(user: string): string[] {
   return ["--machine", `${trimmedUser}@`, "--user"];
 }
 
-function shouldFallbackToMachineUserScope(detail: string): boolean {
+function shouldFallbackToMachineUserScope(env: GatewayServiceEnv, detail: string): boolean {
+  if (env.SUDO_USER?.trim() && env.SUDO_USER.trim() !== "root") {
+    if (typeof process.getuid === "function") {
+      if (process.getuid() !== 0) {
+        return false;
+      }
+    } else {
+      const user = env.USER?.trim() || env.LOGNAME?.trim();
+      if (user && user === env.SUDO_USER.trim()) {
+        return false;
+      }
+    }
+  }
   return isSystemdUserBusUnavailableDetail(detail);
+}
+
+function shouldPreferMachineScopeForSudo(env: GatewayServiceEnv): boolean {
+  if (!env.SUDO_USER?.trim() || env.SUDO_USER.trim() === "root") {
+    return false;
+  }
+  if (typeof process.getuid !== "function") {
+    const user = env.USER?.trim() || env.LOGNAME?.trim();
+    return !user || user !== env.SUDO_USER.trim();
+  }
+  return process.getuid() === 0;
 }
 
 async function execSystemctlUser(
@@ -357,10 +380,7 @@ async function execSystemctlUser(
   args: string[],
 ): Promise<{ stdout: string; stderr: string; code: number }> {
   const machineUser = resolveSystemctlMachineScopeUser(env);
-  const sudoUser = env.SUDO_USER?.trim();
-
-  // Under sudo, prefer the invoking non-root user's scope directly.
-  if (sudoUser && sudoUser !== "root" && machineUser) {
+  if (shouldPreferMachineScopeForSudo(env) && machineUser) {
     const machineScopeArgs = resolveSystemctlMachineUserScopeArgs(machineUser);
     if (machineScopeArgs.length > 0) {
       return await execSystemctl([...machineScopeArgs, ...args]);
@@ -373,7 +393,7 @@ async function execSystemctlUser(
   }
 
   const detail = `${directResult.stderr} ${directResult.stdout}`.trim();
-  if (!machineUser || !shouldFallbackToMachineUserScope(detail)) {
+  if (!machineUser || !shouldFallbackToMachineUserScope(env, detail)) {
     return directResult;
   }
 

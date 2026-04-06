@@ -169,6 +169,20 @@ describe("systemd availability", () => {
 
     await expect(isSystemdUserServiceAvailable({ USER: "debian" })).resolves.toBe(true);
   });
+
+  it("does not fall back to machine user scope when SUDO_USER is set but not running as root", async () => {
+    const getuidSpy = typeof process.getuid === "function" ? vi.spyOn(process, "getuid").mockReturnValue(1001) : undefined;
+    execFileMock.mockImplementationOnce((_cmd, args, _opts, cb) => {
+      expect(args).toEqual(["--user", "status"]);
+      const err = createExecFileError("Failed to connect to user scope bus via local transport", {
+        stderr: "Failed to connect to user scope bus via local transport: $DBUS_SESSION_BUS_ADDRESS and $XDG_RUNTIME_DIR not defined",
+      });
+      cb(err, "", "");
+    });
+
+    await expect(isSystemdUserServiceAvailable({ SUDO_USER: "ai", USER: "ai" })).resolves.toBe(false);
+    getuidSpy?.mockRestore();
+  });
 });
 
 describe("isSystemdServiceEnabled", () => {
